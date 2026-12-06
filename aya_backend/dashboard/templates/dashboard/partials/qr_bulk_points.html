@@ -1,0 +1,42 @@
+<div class="card mb-4 border-primary">
+    <div class="card-header">
+        <i class="fas fa-coins"></i> Changer les points après génération
+    </div>
+    <div class="card-body">
+        <p class="text-muted mb-3">
+            Exemple : passer 1000 codes de <strong>10 pts</strong> à <strong>50 pts</strong>.
+            Les codes déjà scannés ne sont pas modifiés (les points déjà gagnés restent inchangés).
+            Pour un seul code, utilisez le crayon dans le tableau.
+        </p>
+        <form method="post" action="{% url 'dashboard:bulk_set_qr_points' %}" class="row g-3 align-items-end"
+              onsubmit="return confirm('Passer ' + this.count.value + ' codes de ' + this.from_points.value + ' à ' + this.to_points.value + ' pts ?');">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ status_next|default:'qr_codes' }}">
+            <div class="col-md-2">
+                <label class="form-label" for="fromPoints">De (pts)</label>
+                <input type="number" class="form-control" id="fromPoints" name="from_points"
+                       min="0" value="10" required>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label" for="toPoints">Vers (pts)</label>
+                <input type="number" class="form-control" id="toPoints" name="to_points"
+                       min="0" value="50" required>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label" for="bulkPointsCount">Nombre</label>
+                <input type="number" class="form-control" id="bulkPointsCount" name="count"
+                       min="1" max="100000" value="1000" required>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label" for="bulkPointsBatch">Lot (optionnel)</label>
+                <input type="text" class="form-control" id="bulkPointsBatch" name="batch_number"
+                       placeholder="ex. 4151000" autocomplete="off">
+            </div>
+            <div class="col-md-3">
+                <button type="submit" class="btn btn-primary w-100">
+                    <i class="fas fa-exchange-alt"></i> Appliquer
+                </button>
+            </div>
+        </form>
+    </div>
+</div>

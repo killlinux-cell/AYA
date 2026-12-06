@@ -67,6 +67,7 @@ cp "$AYA/laser_bin/AYA_Laser_Sender.exe" "$BACKEND/laser_bin/" 2>/dev/null || tr
 test -f "$BACKEND/laser_bin/AYA_Laser_Sender.exe" && echo "OK laser exe" || echo "WARN: AYA_Laser_Sender.exe absent (téléchargement exe indispo)"
 grep -q "download_laser_exe" "$BACKEND/dashboard/urls.py" && echo "OK laser exe URL" || { echo "ERREUR download_laser_exe"; exit 1; }
 cp "$AYA/dashboard/templates/dashboard/bulk_operations.html" "$BACKEND/dashboard/templates/dashboard/"
+cp "$AYA/dashboard/templates/dashboard/generate_batch.html" "$BACKEND/dashboard/templates/dashboard/"
 cp "$AYA/dashboard/templates/dashboard/games.html" "$BACKEND/dashboard/templates/dashboard/"
 cp "$AYA/dashboard/templates/dashboard/world_cup.html" "$BACKEND/dashboard/templates/dashboard/"
 cp "$AYA/dashboard/templates/dashboard/world_cup_bracket.html" "$BACKEND/dashboard/templates/dashboard/"

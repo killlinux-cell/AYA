@@ -278,6 +278,68 @@ def bulk_set_qr_status(request):
         messages.success(request, f'{updated} codes {label}{lot}.')
     return redirect(back)
 
+
+@login_required
+@user_passes_test(is_admin)
+def bulk_set_qr_points(request):
+    """Passe un nombre de codes d'une valeur de points à une autre (jamais scannés)."""
+    next_name = request.POST.get('next') or 'qr_codes'
+    if next_name not in ('qr_codes', 'bulk_operations'):
+        next_name = 'qr_codes'
+    back = f'dashboard:{next_name}'
+
+    if request.method != 'POST':
+        return redirect(back)
+
+    try:
+        from_points = int(request.POST.get('from_points'))
+        to_points = int(request.POST.get('to_points'))
+        count = int(request.POST.get('count') or 0)
+    except (TypeError, ValueError):
+        messages.error(request, 'Indiquez des points et un nombre valides.')
+        return redirect(back)
+
+    if from_points < 0 or to_points < 0:
+        messages.error(request, 'Les points ne peuvent pas être négatifs.')
+        return redirect(back)
+    if from_points == to_points:
+        messages.error(request, 'Les points de départ et d’arrivée doivent être différents.')
+        return redirect(back)
+    if count < 1 or count > 100_000:
+        messages.error(request, 'Indiquez un nombre entre 1 et 100 000.')
+        return redirect(back)
+
+    batch_number = (request.POST.get('batch_number') or '').strip()
+    qs = QRCode.objects.filter(points=from_points, scanned_by_users__isnull=True)
+    if batch_number:
+        qs = qs.filter(batch_number=batch_number)
+
+    ids = list(
+        qs.order_by('created_at', 'batch_sequence').values_list('pk', flat=True)[:count]
+    )
+    extra = {'points': to_points}
+    if to_points > 0:
+        extra['prize_type'] = 'points'
+
+    updated = 0
+    for offset in range(0, len(ids), 500):
+        updated += QRCode.objects.filter(pk__in=ids[offset:offset + 500]).update(**extra)
+
+    lot = f' du lot {batch_number}' if batch_number else ''
+    if updated < count:
+        messages.warning(
+            request,
+            f'{updated} codes{lot} passés de {from_points} à {to_points} pts '
+            f'(seulement {updated} non scannés à {from_points} pts sur {count} demandés).',
+        )
+    else:
+        messages.success(
+            request,
+            f'{updated} codes{lot} passés de {from_points} à {to_points} pts.',
+        )
+    return redirect(back)
+
+
 @login_required
 @user_passes_test(is_admin)
 def create_qr_code(request):
@@ -340,9 +402,18 @@ def edit_qr_code(request, qr_code_id):
         return redirect('dashboard:qr_codes')
     
     if request.method == 'POST':
-        qr_code.points = int(request.POST.get('points', qr_code.points))
+        try:
+            qr_code.points = int(request.POST.get('points', qr_code.points))
+        except (TypeError, ValueError):
+            messages.error(request, 'Les points doivent être un nombre.')
+            return redirect('dashboard:qr_codes')
+        if qr_code.points < 0:
+            messages.error(request, 'Les points ne peuvent pas être négatifs.')
+            return redirect('dashboard:qr_codes')
         qr_code.description = request.POST.get('description', qr_code.description)
         qr_code.is_active = request.POST.get('is_active') == 'on'
+        if qr_code.points > 0:
+            qr_code.prize_type = 'points'
         qr_code.save()
         
         messages.success(request, f'QR Code "{qr_code.code}" modifié avec succès !')
@@ -853,47 +924,57 @@ def bulk_generate_qr_codes(request):
                 'error': 'Le nombre de codes doit être entre 1 et 5000.'
             })
         
-        generated_codes = []
+        from django.db import transaction
 
         try:
-            if code_format == 'six_digit':
-                existing = set(QRCode.objects.values_list('code', flat=True))
-                codes = generate_unique_six_digit_codes(count, reserved=existing)
-            else:
-                import uuid
-                codes = []
-                for _ in range(count):
-                    code = str(uuid.uuid4())[:8].upper()
-                    while QRCode.objects.filter(code=code).exists() or code in codes:
+            with transaction.atomic():
+                if code_format == 'six_digit':
+                    existing = set(QRCode.objects.values_list('code', flat=True))
+                    codes = generate_unique_six_digit_codes(count, reserved=existing)
+                else:
+                    import uuid
+                    codes = []
+                    taken = set(QRCode.objects.values_list('code', flat=True))
+                    while len(codes) < count:
                         code = str(uuid.uuid4())[:8].upper()
-                    codes.append(code)
+                        if code in taken:
+                            continue
+                        taken.add(code)
+                        codes.append(code)
 
-            for i, code in enumerate(codes):
-                qr_code = QRCode.objects.create(
-                    code=code,
-                    points=points,
-                    description=f"{description} #{i+1}",
-                    prize_type=prize_type,
-                    is_active=True,
-                    created_by=request.user,
-                    is_printed=True,
-                )
-                generated_codes.append({
-                    'id': str(qr_code.id),
-                    'code': qr_code.code,
-                    'points': qr_code.points,
-                    'description': qr_code.description
-                })
+                if len(codes) != count:
+                    raise ValueError(f'{len(codes)} codes préparés au lieu de {count}.')
+
+                objects = [
+                    QRCode(
+                        code=code,
+                        points=points,
+                        description=f"{description} #{i + 1}",
+                        prize_type=prize_type,
+                        is_active=True,
+                        created_by=request.user,
+                        is_printed=True,
+                    )
+                    for i, code in enumerate(codes)
+                ]
+                QRCode.objects.bulk_create(objects, batch_size=500)
+                created = 0
+                for offset in range(0, len(codes), 500):
+                    created += QRCode.objects.filter(code__in=codes[offset:offset + 500]).count()
+                if created != count:
+                    raise ValueError(
+                        f'{created} codes enregistrés au lieu de {count}. Aucun code de ce lot n’a été gardé.'
+                    )
         except ValueError as e:
             return JsonResponse({'success': False, 'error': str(e)})
         except Exception as e:
             return JsonResponse({'success': False, 'error': str(e)})
-        
-        messages.success(request, f'{count} codes générés avec succès !')
+
+        messages.success(request, f'{created} codes générés avec succès !')
         return JsonResponse({
             'success': True,
-            'count': count,
-            'codes': generated_codes,
+            'count': created,
+            'codes': codes,
             'code_format': code_format,
         })
     
@@ -1181,7 +1262,9 @@ def generate_batch_qr_codes(request):
             print(f"   - Type: {actual_prize_type}")
             print(f"   - Points: {points_value}")
             
-            generated_codes = []
+            from django.db import transaction
+
+            generated_count = 0
             sequence = 1
             
             # Si Mystery Box, préparer la distribution des lots
@@ -1199,18 +1282,17 @@ def generate_batch_qr_codes(request):
             # Générer tous les QR codes avec la même configuration
             print(f"📦 Génération de {total_codes} QR codes {type_description}...")
             
+            objects = []
             for i in range(total_codes):
                 code = f"{batch_number}{sequence:05d}"
-                
-                # Si Mystery Box, assigner un lot aléatoire
+
                 description = f"Lot {batch_number} - {type_description} - {category} - QR #{sequence}"
                 if actual_prize_type == 'mystery_box' and mystery_box_distribution:
-                    # Utiliser modulo pour distribuer de manière cyclique si pas assez de lots
-                    lot_index = (i % len(mystery_box_distribution)) if mystery_box_distribution else 0
-                    assigned_lot = mystery_box_distribution[lot_index] if lot_index < len(mystery_box_distribution) else "Lot surprise"
+                    lot_index = i % len(mystery_box_distribution)
+                    assigned_lot = mystery_box_distribution[lot_index]
                     description = f"Lot {batch_number} - Mystery Box ({assigned_lot}) - {category} - QR #{sequence}"
-                
-                qr_code = QRCode.objects.create(
+
+                objects.append(QRCode(
                     code=code,
                     points=points_value,
                     description=description,
@@ -1220,26 +1302,27 @@ def generate_batch_qr_codes(request):
                     created_by=request.user,
                     batch_number=batch_number,
                     batch_sequence=sequence,
-                    is_printed=True
-                )
-                generated_codes.append({
-                    'code': qr_code.code,
-                    'points': qr_code.points,
-                    'type': type_description,
-                    'category': category
-                })
+                    is_printed=True,
+                ))
                 sequence += 1
-                
-                # Afficher le progrès tous les 1000 QR codes
-                if i > 0 and i % 1000 == 0:
-                    print(f"✅ {i} QR codes générés...")
-            
-            print(f"✅ TERMINÉ : {total_codes} QR codes générés!")
+
+            if len(objects) != total_codes:
+                raise ValueError(f'{len(objects)} codes préparés au lieu de {total_codes}.')
+
+            with transaction.atomic():
+                QRCode.objects.bulk_create(objects, batch_size=500)
+                generated_count = QRCode.objects.filter(batch_number=batch_number).count()
+                if generated_count != total_codes:
+                    raise ValueError(
+                        f'{generated_count} codes enregistrés au lieu de {total_codes}. Le lot a été annulé.'
+                    )
+
+            print(f"✅ TERMINÉ : {generated_count} QR codes générés!")
             
             # Statistiques du lot
             stats = {
                 'batch_number': batch_number,
-                'total_generated': total_codes,
+                'total_generated': generated_count,
                 'category': category,
                 'prize_type': actual_prize_type,
                 'points_value': points_value,
@@ -1247,11 +1330,11 @@ def generate_batch_qr_codes(request):
                 'total_points_distributed': total_codes * points_value
             }
             
-            messages.success(request, f'🎉 Lot {batch_number} généré avec succès ! {total_codes} QR codes créés et prêts pour l\'impression.')
+            messages.success(request, f'🎉 Lot {batch_number} généré avec succès ! {generated_count} QR codes créés et prêts pour l\'impression.')
             return JsonResponse({
                 'success': True,
                 'stats': stats,
-                'message': f'Lot {batch_number} généré avec succès ! {total_codes} QR codes créés.'
+                'message': f'Lot {batch_number} généré avec succès ! {generated_count} QR codes créés.'
             })
             
         except Exception as e:

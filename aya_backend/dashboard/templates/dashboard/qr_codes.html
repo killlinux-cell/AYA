@@ -47,6 +47,7 @@
 </div>
 
 {% include 'dashboard/partials/qr_bulk_status.html' with status_next='qr_codes' %}
+{% include 'dashboard/partials/qr_bulk_points.html' with status_next='qr_codes' %}
 
 <!-- Bouton créer QR Code -->
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -290,10 +291,10 @@
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">Modifier le QR Code</h5>
+                <h5 class="modal-title">Modifier le code (points compris)</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
-            <form id="editQRForm">
+            <form id="editQRForm" method="post">
                 {% csrf_token %}
                 <div class="modal-body">
                     <div class="mb-3">
@@ -303,6 +304,7 @@
                     <div class="mb-3">
                         <label for="edit_points" class="form-label">Points *</label>
                         <input type="number" class="form-control" id="edit_points" name="points" min="0" required>
+                        <div class="form-text">Vous pouvez changer 10 pts en 50 pts même après génération. Si le code a déjà été scanné, les points déjà crédités au client ne changent pas.</div>
                     </div>
                     <div class="mb-3">
                         <label for="edit_description" class="form-label">Description</label>
